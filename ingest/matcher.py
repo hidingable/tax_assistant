@@ -384,11 +384,12 @@ def confirm_match(match_id: str, *, post_journal: bool = True) -> dict[str, Any]
     }
 
 
-def post_invoice_direct(invoice_id: str, *, note: str = "") -> dict[str, Any]:
+def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "unpaid") -> dict[str, Any]:
     """不依赖银行流水，直接把一张未入账发票生成台账与凭证。
 
     用于「发票查重核对 → 待生成凭证任务」里的直接处理；
-    已入账、已有台账记录、信息冲突的发票会被拒绝，避免重复。
+    settlement=unpaid：销项记应收账款、进项记应付账款；
+    settlement=paid：记银行存款。已入账/已有台账记录的发票会被拒绝，避免重复。
     """
     invoice_table = table(INVOICE_TABLE)
     invoice = invoice_table.get(str(invoice_id))
@@ -419,7 +420,9 @@ def post_invoice_direct(invoice_id: str, *, note: str = "") -> dict[str, Any]:
             invoice_no=invoice_no,
             note="发票查重任务直接入账",
         )
-        entry = journal.build_income_entry(record)
+        entry = journal.build_income_entry(
+            record, debit_account="银行存款" if settlement == "paid" else "应收账款"
+        )
         kind = "收入"
     elif direction == "进项":
         record = expense_ledger.add_expense(
@@ -432,7 +435,7 @@ def post_invoice_direct(invoice_id: str, *, note: str = "") -> dict[str, Any]:
             receipt_no=invoice_no,
             note="进项发票直接入账（小规模不抵扣）",
         )
-        entry = journal.build_expense_entry(record)
+        entry = journal.build_expense_entry(record, pay_method="bank" if settlement == "paid" else "credit")
         kind = "费用"
     else:
         raise ValueError(f"发票方向「{direction or '未知'}」无法识别，不能直接入账。")
@@ -445,9 +448,10 @@ def post_invoice_direct(invoice_id: str, *, note: str = "") -> dict[str, Any]:
     log_user_action(
         "发票直接入账",
         f"发票 {invoice_no or '—'}，{kind}台账 {record.get('id') or '—'}，金额 {total:.2f} 元，"
+        f"收款状态 {'已收/已付' if settlement == 'paid' else '未收/未付'}，"
         f"凭证 {(posted or {}).get('entry_no') or '（未记账）'}",
     )
-    return {"ok": True, "invoice": updated, "ledger": {"kind": kind, "record": record}, "journal": posted}
+    return {"ok": True, "invoice": updated, "ledger": {"kind": kind, "record": record}, "journal": posted, "settlement": settlement}
 
 
 def ignore_match(match_id: str) -> dict[str, Any]:

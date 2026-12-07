@@ -436,6 +436,19 @@ def _render_reconcile() -> None:
             }
             selected_label = st.selectbox("选择一条任务", list(labels), key="collector_task_select")
             selected_task = labels[selected_label]
+            st.markdown("**这张发票收/付款了吗？**")
+            settlement_label = st.radio(
+                "入账方式",
+                ["未收款/未付款（记应收账款/应付账款）", "已收款/已付款（记银行存款）"],
+                index=0,
+                key="collector_task_settlement",
+                help="销项未收款记应收账款；进项未付款记应付账款；已经收付款才记银行存款。",
+            )
+            st.caption(
+                "不确定就选「未收款/未付款」：以后银行流水到了再做收款/付款冲销；"
+                "选错会导致银行存款和往来款对不上。"
+            )
+            settlement = "paid" if "已收" in settlement_label else "unpaid"
             action_cols = st.columns(3)
             with action_cols[0]:
                 if st.button(
@@ -444,8 +457,12 @@ def _render_reconcile() -> None:
                     help="把这张未入账发票直接生成收入/费用台账与凭证；重复/冲突任务请先处理。",
                 ):
                     try:
-                        result = matcher.post_invoice_direct(str(selected_task.get("invoice_id")))
-                        st.success(f"已生成 {result['ledger']['kind']}台账 {result['ledger']['record'].get('id')}，发票号码 {selected_task.get('invoice_no')}。")
+                        result = matcher.post_invoice_direct(str(selected_task.get("invoice_id")), settlement=settlement)
+                        st.success(
+                            f"已生成 {result['ledger']['kind']}台账 {result['ledger']['record'].get('id')}，"
+                            f"发票号码 {selected_task.get('invoice_no')}，"
+                            f"{'已收/已付' if settlement == 'paid' else '未收/未付'}，凭证已生成。"
+                        )
                         st.rerun()
                     except Exception as exc:  # noqa: BLE001
                         st.error(f"生成失败：{exc}")

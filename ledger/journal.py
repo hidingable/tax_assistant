@@ -110,7 +110,7 @@ def _month_prefix(date_text: str) -> str:
 # =============================================================================
 # 凭证生成
 # =============================================================================
-def build_income_entry(income_record: dict[str, Any]) -> dict[str, Any]:
+def build_income_entry(income_record: dict[str, Any], *, debit_account: str | None = None) -> dict[str, Any]:
     """根据一笔收入台账记录生成确认收入的凭证。
 
     借：银行存款 / 应收账款（含税金额）
@@ -125,7 +125,7 @@ def build_income_entry(income_record: dict[str, Any]) -> dict[str, Any]:
     exclusive = min(exclusive, inclusive)
     vat = round2(inclusive - exclusive)
     invoice_type = str(income_record.get("invoice_type") or "普票")
-    debit_account = _INCOME_DEBIT_ACCOUNT.get(invoice_type, _INCOME_DEBIT_DEFAULT)
+    debit_account = str(debit_account or _INCOME_DEBIT_ACCOUNT.get(invoice_type, _INCOME_DEBIT_DEFAULT))
 
     lines = [_line(debit_account, "借", inclusive), _line("主营业务收入", "贷", exclusive)]
     if vat > 0:
