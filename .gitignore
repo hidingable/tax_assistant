@@ -48,3 +48,6 @@ site/download/*.tar.gz
 # 桌面打包产物（可选上传到官网下载，不进 git）
 build/
 dist_desktop/
+
+# 本地测试发票（含企业信息，不进入版本库）
+dzfp_*.pdf
