@@ -600,22 +600,57 @@ def update_pool_row(kind: str, row_id: str, patch: dict) -> dict:
 
 
 def delete_pool_rows(kind: str, row_ids: Iterable[str]) -> dict:
-    """删除池记录，返回删除数量与失败明细。"""
+    """删除未入账的池记录及相关匹配建议；已入账记录拒绝删除。"""
     table_name = POOL_TABLES.get(kind)
     if table_name is None:
         raise ValueError(f"未知池类型：{kind}")
     table = ledger.table(table_name)
+    match_table = ledger.table("matches")
+    key = "invoice_id" if kind == "invoices" else "transaction_id"
     deleted = 0
+    skipped: list[str] = []
     errors: list[str] = []
     for row_id in row_ids:
+        record = table.get(str(row_id))
+        if record is None:
+            errors.append(f"编号 {row_id} 不存在")
+            continue
+        if str(record.get("status")) == "已入账":
+            skipped.append(str(row_id))
+            errors.append(f"编号 {row_id} 已入账，不能直接删除")
+            continue
         try:
             if table.delete(str(row_id)):
                 deleted += 1
+                for match in match_table.read():
+                    if str(match.get(key)) == str(row_id):
+                        match_table.delete(str(match.get("id")))
             else:
                 errors.append(f"编号 {row_id} 不存在")
         except Exception as exc:  # noqa: BLE001
             errors.append(f"删除 {row_id} 失败：{exc}")
-    return {"deleted": deleted, "errors": errors}
+    return {"deleted": deleted, "skipped": skipped, "errors": errors}
+
+
+def ignore_pool_rows(kind: str, row_ids: Iterable[str]) -> dict:
+    """仅把未入账的池记录改为「已忽略」，不删除。"""
+    table_name = POOL_TABLES.get(kind)
+    if table_name is None:
+        raise ValueError(f"未知池类型：{kind}")
+    table = ledger.table(table_name)
+    updated = 0
+    errors: list[str] = []
+    for row_id in row_ids:
+        record = table.get(str(row_id))
+        if record is None:
+            errors.append(f"编号 {row_id} 不存在")
+            continue
+        if str(record.get("status")) == "已入账":
+            errors.append(f"编号 {row_id} 已入账，不能忽略")
+            continue
+        table.update(str(row_id), {"status": "已忽略"})
+        updated += 1
+    return {"updated": updated, "errors": errors}
 
 
 # =============================================================================
@@ -676,5 +711,6 @@ __all__ = [
     "ignore_match",
     "update_pool_row",
     "delete_pool_rows",
+    "ignore_pool_rows",
     "normalize_files",
 ]

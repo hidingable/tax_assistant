@@ -793,3 +793,14 @@ def test_invoice_calculator_tab_renders() -> None:
     labels = [tab.label for tab in at.tabs]
     assert any("开票算税" in label for label in labels)
     assert at.number_input(key="invoice_new_amount")
+
+
+def test_ingest_pool_safety_buttons() -> None:
+    from ledger import store
+
+    store.table("invoices").append({"invoice_no": "UISAFE001", "invoice_date": "2026-01-01", "direction": "销项", "total_inclusive": 10, "status": "待匹配"})
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据池安全")
+    assert at.checkbox(key="ingest_invoices_delete_confirm")
+    assert at.button(key="ingest_invoices_ignore")

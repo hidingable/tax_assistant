@@ -836,25 +836,52 @@ def _save_pool_edits(kind: str, rows: Sequence[dict], edited: pd.DataFrame) -> N
         st.info("没有检测到状态/备注修改。")
 
 
-def _delete_selected(kind: str, edited: pd.DataFrame) -> None:
-    selected = [
+def _selected_ids(edited: pd.DataFrame) -> list[str]:
+    return [
         str(record.get("编号") or "")
         for _, record in edited.iterrows()
         if bool(record.get("选中")) and str(record.get("编号") or "")
     ]
+
+
+def _delete_selected(kind: str, edited: pd.DataFrame) -> None:
+    selected = _selected_ids(edited)
     if not selected:
         st.warning("请先在表格中勾选「选中」要删除的记录。")
         return
-    result = _safe(IA.delete_pool_rows, {"deleted": 0, "errors": []}, kind, selected) or {}
+    result = _safe(IA.delete_pool_rows, {"deleted": 0, "skipped": [], "errors": []}, kind, selected) or {}
     for message in result.get("errors") or []:
-        st.warning(message)
+        st.error(message)
     deleted = int(result.get("deleted") or 0)
+    skipped = result.get("skipped") or []
+    if skipped:
+        st.warning(
+            f"{len(skipped)} 条已入账记录未删除。请先到「台账管理」核对收入/费用与凭证，"
+            "处理完后再删除未入账的池记录。"
+        )
     if deleted:
         cache.clear()
-        _flash(f"已删除 {deleted} 条{POOL_LABELS.get(kind, '')}记录。", "warning")
+        _flash(f"已删除 {deleted} 条{POOL_LABELS.get(kind, '')}记录（已入账记录已跳过）。", "warning")
+        st.rerun()
+    elif not skipped:
+        st.error("没有删除任何记录。")
+
+
+def _ignore_selected(kind: str, edited: pd.DataFrame) -> None:
+    selected = _selected_ids(edited)
+    if not selected:
+        st.warning("请先在表格中勾选要「仅忽略」的记录。")
+        return
+    result = _safe(IA.ignore_pool_rows, {"updated": 0, "errors": []}, kind, selected) or {}
+    for message in result.get("errors") or []:
+        st.warning(message)
+    updated = int(result.get("updated") or 0)
+    if updated:
+        cache.clear()
+        _flash(f"已忽略 {updated} 条{POOL_LABELS.get(kind, '')}记录（未删除，可改回状态继续处理）。")
         st.rerun()
     else:
-        st.error("没有删除任何记录。")
+        st.info("没有忽略任何记录。")
 
 
 def _render_pool(kind: str) -> None:
@@ -900,15 +927,39 @@ def _render_pool(kind: str) -> None:
         width="stretch",
         height=min(460, 90 + 36 * max(len(frame), 1)),
     )
-    action_cols = st.columns([2, 2, 5])
+    selected_ids = _selected_ids(edited)
+    selected_rows = [row for row in rows if str(row.get("id")) in selected_ids]
+    posted_selected = [row for row in selected_rows if str(row.get("status")) == "已入账"]
+    if posted_selected:
+        st.warning(
+            f"选中的 {len(posted_selected)} 条记录已入账，不能直接删除；"
+            "请使用下方「仅忽略」或先到台账/凭证处理。"
+        )
+    action_cols = st.columns([2, 2, 2, 4])
     with action_cols[0]:
         if st.button("💾 保存状态/备注", key=f"ingest_{kind}_save", type="primary", width="stretch"):
             _save_pool_edits(kind, rows, edited)
     with action_cols[1]:
-        if st.button("🗑️ 删除选中", key=f"ingest_{kind}_delete", width="stretch"):
+        confirm_delete = st.checkbox("确认删除", key=f"ingest_{kind}_delete_confirm", help="删除前必须勾选")
+        if st.button(
+            "🗑️ 删除选中（仅未入账）", key=f"ingest_{kind}_delete",
+            width="stretch", disabled=not confirm_delete,
+        ):
             _delete_selected(kind, edited)
     with action_cols[2]:
-        st.caption("可直接修改「状态」与「备注」；「选中」勾选后删除，删除不可恢复。")
+        if st.button("🚫 仅忽略选中", key=f"ingest_{kind}_ignore", width="stretch"):
+            _ignore_selected(kind, edited)
+    with action_cols[3]:
+        st.caption("可直接修改「状态」与「备注」；删除不可恢复，已入账记录禁止删除。")
+    with st.expander("⚠️ 已入账记录不能直接删除，怎么处理？", expanded=False):
+        st.markdown(
+            "1. 先到「📒 台账管理」找到对应收入/费用记录；\n"
+            "2. 到凭证管理核对/更正对应凭证；\n"
+            "3. 确认账务已处理后，再回这里删除未入账的池记录或点「仅忽略」；\n"
+            "4. 不要直接删除已入账的发票/流水，否则来源和账对不上。"
+        )
+        if st.button("去台账管理", key=f"ingest_{kind}_goto_ledger", width="content"):
+            nav.goto(nav.PAGE_LEDGER)
 
 
 def _render_pools() -> None:
