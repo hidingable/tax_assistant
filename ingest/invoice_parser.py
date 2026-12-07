@@ -410,7 +410,16 @@ _PDF_PATTERNS: dict[str, tuple[str, ...]] = {
 
 
 def _extract_pdf_fields(text: str) -> dict[str, str]:
-    """用中文标签正则从 PDF 文本中提取发票字段（取第一个匹配）。"""
+    """用中文标签 + 版式兜底从 PDF 文本提取字段。
+
+    电子税务局 PDF 的文字层常把“标签”和“值”拆成不同行/不同文本块，
+    例如“发票号码：”后面没有数字，号码出现在页面后部；价税合计也有同样情况。
+    因此除了标签正则，还按以下顺序兜底：
+    * 20 位数字识别数电票号码；
+    * 公司名称 + 15–20 位纳税人识别号成对提取，按版式“购买方、销售方”顺序；
+    * 中文大写金额后的 ¥ 金额 / 页面最大金额识别价税合计；
+    * 按“1%”等税率反推不含税金额和税额。
+    """
     fields: dict[str, str] = {}
     for key, patterns in _PDF_PATTERNS.items():
         for pattern in patterns:
@@ -418,6 +427,58 @@ def _extract_pdf_fields(text: str) -> dict[str, str]:
             if match:
                 fields[key] = match.group(1).strip()
                 break
+
+    # 数电票号码：独立 20 位数字
+    if not fields.get("invoice_no"):
+        match = re.search(r"(?<!\d)(\d{20})(?!\d)", text)
+        if match:
+            fields["invoice_no"] = match.group(1)
+
+    # 公司名称 + 纳税人识别号（按购买方、销售方顺序）
+    if not fields.get("seller") or not fields.get("buyer"):
+        pairs = re.findall(
+            r"([\u4e00-\u9fa5A-Za-z0-9（）()]{4,60})\s*\n?\s*([0-9A-Z]{15,20})",
+            text,
+        )
+        cleaned = [
+            (name.strip(), code.strip())
+            for name, code in pairs
+            if name.strip() and code.strip()
+            and re.search(r"[\u4e00-\u9fa5]", name)
+            and not name.strip().isdigit()
+            and 4 <= len(name.strip()) <= 60
+        ]
+        if len(cleaned) >= 2:
+            buyer_name, buyer_code = cleaned[0]
+            seller_name, seller_code = cleaned[1]
+            fields.setdefault("buyer", buyer_name)
+            fields.setdefault("buyer_id", buyer_code)
+            fields.setdefault("seller", seller_name)
+            fields.setdefault("seller_id", seller_code)
+
+    # 价税合计：中文大写金额后的 ¥ 金额，或页面最大金额
+    if not fields.get("total_inclusive"):
+        match = re.search(
+            r"[壹贰叁肆伍陆柒捌玖拾佰仟万亿圆元][^\n]{0,80}?[¥￥]\s*([0-9,]+(?:\.\d{2})?)",
+            text,
+        )
+        if match:
+            fields["total_inclusive"] = match.group(1)
+        else:
+            amounts = [float(value.replace(",", "")) for value in re.findall(r"[¥￥]\s*([0-9,]+(?:\.\d{2})?)", text)]
+            if amounts:
+                fields["total_inclusive"] = f"{max(amounts):.2f}"
+
+    # 不含税/税额：标签正则失败时按税率反推
+    if fields.get("total_inclusive") and (not fields.get("amount_exclusive") or not fields.get("tax_amount")):
+        total = parse_number(fields.get("total_inclusive"))
+        rate_match = re.search(r"(\d+(?:\.\d+)?)\s*%", text)
+        if total and rate_match:
+            rate = float(rate_match.group(1)) / 100.0
+            tax = round2(total * rate / (1 + rate))
+            fields.setdefault("tax_amount", f"{tax:.2f}")
+            fields.setdefault("amount_exclusive", f"{round2(total - tax):.2f}")
+
     return fields
 
 
