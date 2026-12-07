@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -14,9 +15,13 @@ import streamlit as st
 import config
 from engine import (
     calc_corp_tax,
+    invoice_tax,
     calc_rd_deduction,
     calc_stamp_tax,
     calc_vat,
+    month_options,
+    quarter_options,
+    round2,
     current_quarter,
     describe_policy,
     format_date_cn,
@@ -624,6 +629,130 @@ def _render_stamp() -> None:
 # =============================================================================
 # 页面入口
 # =============================================================================
+def _render_invoice_calculator() -> None:
+    """按本次开票金额 + 本期已开票金额，估算累计税额和本次新增税额。"""
+    st.caption(
+        "适用于小规模纳税人：先带出本期已开发票，再输入本次要开的发票金额，"
+        "系统计算开票后的累计税额和本次新增税额。以发票池销项发票为准，未导入的请手工填写。"
+    )
+    scope = st.radio("计税周期", ["按季", "按月"], horizontal=True, key="invoice_scope")
+    scope_key = "quarter" if scope == "按季" else "month"
+    if scope_key == "quarter":
+        periods = list(quarter_options(count=8))
+        current = current_quarter()
+    else:
+        periods = list(month_options(count=12))
+        current = date.today().strftime("%Y-%m")
+    index = periods.index(current) if current in periods else 0
+    period = st.selectbox(
+        "所属期间", periods, index=index, key="invoice_period",
+        format_func=lambda value: period_label(value) if "Q" in str(value) else str(value),
+    )
+    auto = invoice_tax.invoice_totals(period)
+    cols = st.columns(2)
+    with cols[0]:
+        if st.button("🔄 从发票池带出本期已开票", key="invoice_autofill", width="stretch"):
+            st.session_state["invoice_existing_total_input"] = float(auto["total_inclusive"])
+            st.session_state["invoice_existing_special_input"] = float(auto["special_inclusive"])
+            st.toast(f"已带出销项发票 {auto['count']} 张，含税合计 ¥{auto['total_inclusive']:,.2f}")
+            st.rerun()
+    with cols[1]:
+        st.caption(f"发票池本期：{auto['count']} 张 · 含税 ¥{auto['total_inclusive']:,.2f} · 专票 ¥{auto['special_inclusive']:,.2f}")
+    existing_total = st.number_input(
+        "本期已开票总额（含税）", min_value=0.0, step=1000.0, format="%.2f",
+        value=float(auto["total_inclusive"]),
+        key="invoice_existing_total_input",
+    )
+    existing_special = st.number_input(
+        "其中：已开专票金额（含税）", min_value=0.0, step=1000.0, format="%.2f",
+        value=float(auto["special_inclusive"]),
+        key="invoice_existing_special_input",
+    )
+    if existing_special > existing_total:
+        st.warning("已开专票金额大于已开票总额，已按总额封顶计算，请核对。")
+        existing_special = existing_total
+    st.markdown("**本次拟开票**")
+    input_cols = st.columns([2, 2, 2])
+    with input_cols[0]:
+        new_amount = st.number_input("本次开票金额（含税）", min_value=0.0, step=1000.0, value=90000.0, format="%.2f", key="invoice_new_amount")
+    with input_cols[1]:
+        invoice_type = st.selectbox("发票类型", ["专用发票", "普通发票"], key="invoice_new_type")
+    with input_cols[2]:
+        rate_percent = st.selectbox("征收率", [1.0, 3.0, 5.0], index=0, format_func=lambda value: f"{value:.0f}%", key="invoice_rate")
+    result = invoice_tax.calculate_impact(
+        existing_total=existing_total,
+        existing_special=existing_special,
+        new_amount=new_amount,
+        new_is_special=invoice_type == "专用发票",
+        rate=rate_percent / 100.0,
+        scope=scope_key,
+        period=period,
+    )
+    after = result["after"]
+    before = result["before"]
+    ui.metric_row(
+        [
+            {"label": "开票后本期累计税额", "value": F.fmt_money(after.get("total_tax"))},
+            {"label": "本次新增税额", "value": F.fmt_money(result["delta_total_tax"])},
+            {"label": "其中增值税", "value": F.fmt_money(result["delta_vat"])},
+            {"label": "附加税费", "value": F.fmt_money(result["delta_surtax"])},
+        ],
+        columns=4,
+    )
+    st.info(result["note"], icon="🧾")
+    frame = pd.DataFrame([
+        {"项目": "含税销售额", "开票前": before["total_inclusive"], "开票后": after["total_inclusive"], "本次新增": round2(after["total_inclusive"] - before["total_inclusive"])},
+        {"项目": "不含税销售额", "开票前": before["total_exclusive"], "开票后": after["total_exclusive"], "本次新增": round2(after["total_exclusive"] - before["total_exclusive"])},
+        {"项目": "其中：专票不含税", "开票前": before["special_exclusive"], "开票后": after["special_exclusive"], "本次新增": round2(after["special_exclusive"] - before["special_exclusive"])},
+        {"项目": "其中：普票不含税", "开票前": before["ordinary_exclusive"], "开票后": after["ordinary_exclusive"], "本次新增": round2(after["ordinary_exclusive"] - before["ordinary_exclusive"])},
+        {"项目": "增值税", "开票前": before["vat_payable"], "开票后": after["vat_payable"], "本次新增": result["delta_vat"]},
+        {"项目": "城建税/教育附加/地方教育附加", "开票前": before["surtax"], "开票后": after["surtax"], "本次新增": result["delta_surtax"]},
+        {"项目": "税额合计", "开票前": before["total_tax"], "开票后": after["total_tax"], "本次新增": result["delta_total_tax"]},
+    ])
+    st.dataframe(frame, hide_index=True, width="stretch", column_config={
+        "开票前": st.column_config.NumberColumn(format="¥%.2f"),
+        "开票后": st.column_config.NumberColumn(format="¥%.2f"),
+        "本次新增": st.column_config.NumberColumn(format="¥%.2f"),
+    })
+    with st.expander("计算明细与免税判断", expanded=True):
+        st.markdown(
+            f"- 计税周期：{scope}；免税额度：¥{result['limit']:,.2f}；征收率：{rate_percent:.0f}%\n"
+            f"- 不含税销售额 = 含税销售额 ÷ (1 + 征收率)\n"
+            f"- 专票部分不免税；普票部分在免税额度内可免征\n"
+            f"- 开票后含税合计：¥{after['total_inclusive']:,.2f}；不含税：¥{after['total_exclusive']:,.2f}\n"
+            f"- 增值税：¥{after['vat_payable']:,.2f}；附加税费：¥{after['surtax']:,.2f}\n"
+            f"- 本次新增税额：¥{result['delta_total_tax']:,.2f}"
+        )
+        for warning in after.get("warnings") or []:
+            st.warning(str(warning))
+    st.caption("城建税税率按公司地区；教育费附加 3%、地方教育附加 2%，小规模减半按引擎口径。实际以申报表为准。")
+
+    year = int(str(period)[:4]) if str(period)[:4].isdigit() else date.today().year
+    summary = invoice_tax.year_summary(year)
+    st.markdown(f"### 📅 {year} 年开票与税额估算")
+    ui.metric_row(
+        [
+            {"label": "全年已开票（含税）", "value": F.fmt_money(summary["total_invoice"])},
+            {"label": "全年增值税估算", "value": F.fmt_money(summary["total_vat"])},
+            {"label": "全年附加税估算", "value": F.fmt_money(summary["total_surtax"])},
+            {"label": "全年税额估算", "value": F.fmt_money(summary["total_tax"])},
+        ],
+        columns=4,
+    )
+    year_frame = pd.DataFrame([
+        {"季度": row["period"], "发票张数": row["count"], "含税开票": row["total_inclusive"], "专票含税": row["special_inclusive"], "增值税估算": row["vat"], "附加税估算": row["surtax"], "税额合计": row["total_tax"]}
+        for row in summary["rows"]
+    ])
+    st.dataframe(year_frame, hide_index=True, width="stretch", column_config={
+        "含税开票": st.column_config.NumberColumn(format="¥%.2f"),
+        "专票含税": st.column_config.NumberColumn(format="¥%.2f"),
+        "增值税估算": st.column_config.NumberColumn(format="¥%.2f"),
+        "附加税估算": st.column_config.NumberColumn(format="¥%.2f"),
+        "税额合计": st.column_config.NumberColumn(format="¥%.2f"),
+    })
+    st.caption(summary["disclaimer"])
+
+
 def render() -> None:
     """渲染算税工作台。"""
     from ui.components import explainers
@@ -635,7 +764,7 @@ def render() -> None:
         right_text=f"当前季度：{period_label(current_quarter())}",
     )
     explainers.basics()
-    tabs = st.tabs(["增值税及附加", "企业所得税", "研发费用加计", "印花税"])
+    tabs = st.tabs(["增值税及附加", "企业所得税", "研发费用加计", "印花税", "🧾 开票算税"])
     with tabs[0]:
         _render_vat()
     with tabs[1]:
@@ -644,3 +773,5 @@ def render() -> None:
         _render_rd()
     with tabs[3]:
         _render_stamp()
+    with tabs[4]:
+        _render_invoice_calculator()

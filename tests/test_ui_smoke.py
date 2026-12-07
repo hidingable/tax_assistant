@@ -784,3 +784,12 @@ def test_fin_statement_page_renders() -> None:
     _goto(at, "📊 财务报表")
     _assert_clean(at, "财务报表")
     assert at.button(key="fin_statement_export")
+
+
+def test_invoice_calculator_tab_renders() -> None:
+    at = _new_app()
+    _goto(at, "🧮 算税工作台")
+    _assert_clean(at, "开票算税")
+    labels = [tab.label for tab in at.tabs]
+    assert any("开票算税" in label for label in labels)
+    assert at.number_input(key="invoice_new_amount")
