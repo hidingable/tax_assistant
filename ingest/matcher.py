@@ -22,7 +22,7 @@ from datetime import date
 from typing import Any
 
 from engine.money import round2
-from ledger import expense_ledger, income_ledger, journal
+from ledger import expense_ledger, income_ledger, journal, open_items
 from ledger.audit import log_user_action
 from ledger.locks import ensure_open
 from ledger.store import table
@@ -441,6 +441,17 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
         raise ValueError(f"发票方向「{direction or '未知'}」无法识别，不能直接入账。")
 
     posted = _posted_journal(entry)
+    if settlement != "paid":
+        open_items.create(
+            "应收" if direction == "销项" else "应付",
+            date=entry_date,
+            counterparty=_first_text(invoice.get("buyer") if direction == "销项" else invoice.get("seller")),
+            amount=total,
+            invoice_no=invoice_no,
+            invoice_id=str(invoice_id),
+            ledger_id=str(record.get("id") or ""),
+            note="发票直接入账-未收款" if direction == "销项" else "发票直接入账-未付款",
+        )
     updated = invoice_table.update(str(invoice_id), {
         "status": "已入账",
         "note": (str(invoice.get("note") or "") + "；" + (note or "查重任务直接入账")).strip("；"),

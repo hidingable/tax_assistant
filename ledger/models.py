@@ -670,6 +670,27 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("created_at", "str", "创建时间"),
         ],
     },
+    # 应收/应付未结项（赊销/赊购，v1.61）
+    "open_items": {
+        "file": "open_items.csv",
+        "prefix": "OPN",
+        "label": "应收应付",
+        "columns": [
+            _col("id", "id", "编号"),
+            _col("kind", "str", "类型"),
+            _col("date", "date", "发生日期"),
+            _col("counterparty", "str", "对方单位"),
+            _col("invoice_no", "str", "发票号码"),
+            _col("invoice_id", "str", "发票编号"),
+            _col("ledger_id", "str", "台账编号"),
+            _col("amount", "money", "金额"),
+            _col("settled_amount", "money", "已结金额"),
+            _col("status", "str", "状态"),
+            _col("note", "str", "备注"),
+            _col("created_at", "str", "创建时间"),
+            _col("updated_at", "str", "更新时间"),
+        ],
+    },
     # 财务报表人工输入（期初/期末余额，v1.57）
     "financial_inputs": {
         "file": "financial_inputs.csv",

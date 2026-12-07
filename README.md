@@ -11,7 +11,7 @@
 ![CI](https://img.shields.io/badge/CI-pytest%20offline-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.60.0-informational)
+![Version](https://img.shields.io/badge/version-1.61.0-informational)
 
 🌐 **官网**：[tax.flacn.net](https://tax.flacn.net)（含在线演示与下载）  
 ⌨ **GitHub**：[tyjsnz/tax_assistant](https://github.com/tyjsnz/tax_assistant)  
@@ -51,6 +51,7 @@
 | 📥 工资空白项填充 | 已生成 0 草稿时，一键用上月数据填 0 项，不覆盖已填金额、不改累计数 | 最近一期工资底稿 |
 | 📅 工资跨月带出 | 生成新月份工资表时自动带出上月收入/社保/公积金/专项附加，累计数归零待重算 | 上月工资底稿 |
 | 🔍 发票查重核对 | 按发票号码/代码识别重复，交叉核对收入/费用台账，判断之前是否已入账 | 发票池 + 台账本地核对 |
+| 💰 应收应付登记 | 赊销/赊购直接入账后生成应收/应付，收款/付款登记自动冲销并生成凭证 | 未收/未付默认，闭环 |
 | 🧾 待入账任务 | 未入账/重复/冲突发票转待办；可持久忽略、直接生成凭证、自动匹配银行流水 | 查重 + 台账 + 凭证联动 |
 | 🆘 资料找回 | 5 步找回申报/发票/个税/社保/流水；找回后检查数据完整性，补录历史申报并继续申报 | 本地清单 + 官方入口 + 进度保存 + 完整性检查 |
 | 🗓️ 报税日历 | 按月/季/年列出必申报事项、截止日、剩余天数和 3 步操作说明；支持 .ics 导出 + 手机扫码导入 + **按公司实际税种/员工/社保个性化过滤** | 申报日历引擎 + 确定性日期计算 |
@@ -670,4 +671,4 @@ data/
 
 ---
 
-*版本 1.60.0 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.61.0 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*

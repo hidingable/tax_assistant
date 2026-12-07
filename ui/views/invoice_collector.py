@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from ingest import collector, invoice_reconcile, invoice_tasks, matcher
+from ledger import open_items
 from ui.components import downloads
 from ui.components import nav, theme, ui
 
@@ -349,6 +350,68 @@ def _render_logs() -> None:
     )
 
 
+def _render_open_items() -> None:
+    """应收/应付登记：冲销赊销/赊购。"""
+    st.markdown("### 💰 应收/应付（赊销/赊购）")
+    st.caption(
+        "直接入账时选「未收款/未付款」会生成应收/应付；收到款或付出款后在这里登记，"
+        "系统自动生成收款/付款凭证冲销往来。"
+    )
+    try:
+        items = open_items.list_open_items()
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"应收应付读取失败：{exc}")
+        return
+    if not items:
+        st.info("当前没有未结清的应收/应付。")
+        return
+    total = sum(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0) for item in items)
+    cols = st.columns(3)
+    cols[0].metric("未结项", len(items))
+    cols[1].metric("应收未结", sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in items if i.get("kind") == "应收"))
+    cols[2].metric("应付未结", sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in items if i.get("kind") == "应付"))
+    frame = pd.DataFrame([
+        {
+            "类型": item.get("kind"), "日期": item.get("date"), "对方": item.get("counterparty"),
+            "发票号码": item.get("invoice_no"), "金额": item.get("amount"),
+            "已结": item.get("settled_amount"),
+            "未结": round(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0), 2),
+            "状态": item.get("status"),
+        }
+        for item in items
+    ])
+    st.dataframe(frame, hide_index=True, width="stretch", column_config={
+        "金额": st.column_config.NumberColumn(format="¥%.2f"),
+        "已结": st.column_config.NumberColumn(format="¥%.2f"),
+        "未结": st.column_config.NumberColumn(format="¥%.2f"),
+    })
+    options = {
+        f"{item.get('kind')} · {item.get('counterparty')} · {item.get('invoice_no')} · 未结 ¥{float(item.get('amount') or 0) - float(item.get('settled_amount') or 0):,.2f}": item
+        for item in items
+    }
+    selected_label = st.selectbox("选择要登记的应收/应付", list(options), key="open_item_select")
+    item = options[selected_label]
+    remaining = round(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0), 2)
+    cols = st.columns([2, 2, 2, 3])
+    with cols[0]:
+        amount = st.number_input("本次收款/付款金额", min_value=0.01, max_value=float(remaining), value=float(remaining), step=100.0, format="%.2f", key="open_item_amount")
+    with cols[1]:
+        method = st.selectbox("方式", ["bank", "cash"], format_func=lambda value: "银行存款" if value == "bank" else "库存现金", key="open_item_method")
+    with cols[2]:
+        from datetime import date as _date
+
+        pay_date = st.date_input("日期", value=_date.today(), key="open_item_date")
+    with cols[3]:
+        note = st.text_input("备注", key="open_item_note")
+        if st.button("登记收款/付款", key="open_item_settle", type="primary", width="stretch"):
+            try:
+                result = open_items.settle(str(item.get("id")), amount=amount, date=pay_date.isoformat(), method=method, note=note)
+                st.success(f"已登记 ¥{result['amount']:,.2f}，剩余未结 ¥{result['remaining']:,.2f}；凭证 {result['journal'].get('entry_no')}。")
+                st.session_state["_open_items_result"] = result
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"登记失败：{exc}")
+
+
 def _render_reconcile() -> None:
     """发票查重与入账核对。"""
     st.caption(
@@ -496,6 +559,8 @@ def _render_reconcile() -> None:
                         if st.button("恢复", key=f"collector_task_restore_{task.get('identity')}", width="stretch"):
                             invoice_tasks.restore(str(task.get("identity")))
                             st.rerun()
+
+    _render_open_items()
 
     with st.container(border=True):
         st.markdown("**查一张发票**")

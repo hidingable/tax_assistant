@@ -45,3 +45,20 @@ def test_direct_post_unpaid_uses_receivable_and_paid_uses_bank():
     entry_no2 = result2["journal"]["entry_no"]
     lines2 = [line for line in store.table("journal_lines").read() if line.get("entry_no") == entry_no2]
     assert any("银行存款" in str(line.get("account")) and line.get("direction") == "借" for line in lines2)
+
+
+def test_unpaid_direct_post_creates_open_item_and_settle():
+    from ledger import open_items, store
+
+    invoice = store.table("invoices").append({
+        "invoice_no": "OPEN001", "invoice_date": "2026-07-01", "direction": "销项",
+        "seller": "本公司", "buyer": "赊销客户", "total_inclusive": 5000, "status": "待匹配",
+    })
+    matcher.post_invoice_direct(str(invoice["id"]), settlement="unpaid")
+    items = open_items.list_open_items(kind="应收")
+    item = next(row for row in items if row.get("invoice_no") == "OPEN001")
+    result = open_items.settle(str(item["id"]), amount=2000, date="2026-07-10", method="bank")
+    assert result["item"]["status"] == "部分结清"
+    assert result["remaining"] == 3000
+    result2 = open_items.settle(str(item["id"]), amount=3000, date="2026-07-20", method="bank")
+    assert result2["item"]["status"] == "已结清"

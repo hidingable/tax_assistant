@@ -25,7 +25,7 @@ from ledger.audit import log_journal, log_user_action
 from ledger.income_ledger import period_totals as income_period_totals
 from ledger.store import table
 
-VOUCHER_TYPES: tuple[str, ...] = ("收入", "费用", "工资", "计提", "结转", "其他")
+VOUCHER_TYPES: tuple[str, ...] = ("收入", "费用", "工资", "计提", "结转", "收款", "付款", "其他")
 
 TABLE_ENTRIES = "journal_entries"
 TABLE_LINES = "journal_lines"
